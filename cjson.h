@@ -1,0 +1,825 @@
+#pragma once
+#include <map>
+#include <string>
+#include <vector>
+#include <sstream>
+#include <stdexcept>
+#include <iomanip>
+#include <variant>
+#include <any>
+#include <stack>
+#include <cstdarg>
+
+namespace cjson
+{
+    namespace exceptions
+    {
+        class CommonException : public std::runtime_error
+        {
+        public:
+            CommonException(const std::string& err)
+                :std::runtime_error(err)
+            {
+
+            }
+        };
+
+        class Dict : public std::runtime_error
+        {
+        public:
+            Dict(const std::string& err)
+                : std::runtime_error(err)
+            {
+
+            }
+        };
+
+        class List : public std::runtime_error
+        {
+        public:
+            List(const std::string& err)
+                : std::runtime_error(err)
+            {
+
+            }
+        };
+
+        class Str : public std::runtime_error
+        {
+        public:
+            Str(const std::string& err)
+                : std::runtime_error(err)
+            {
+
+            }
+        };
+
+        
+    };
+
+    namespace core
+    {
+        // 序列化任意类型为json字符串
+        std::string dump_value(const std::any& object, int indent = 0, int current_indent = 0, bool first = true);
+    };
+
+    class Str;
+    class List;
+    class Dict;
+    class Object;
+
+    // 序列化为json字符串
+    std::string dumps(const std::any& object, int indent = 0);
+
+    // 反序列化为任意对象
+    std::any loads(const std::string& json);
+
+    namespace util
+    {
+        // 辅助函数：转移字符串中的特殊字符
+        std::string escape_string(const std::string& s);
+
+        // 比较两个std::any对象是否相等
+        bool any_equal(const std::any& one, const std::any& two);
+    };
+
+    class Object
+    {
+    private:
+        std::any any_value_;
+    public:
+        Object() = default;
+        Object(const Object& obj) { any_value_ = obj.any_value_; }
+        Object(Object&& obj) noexcept { any_value_ = std::move(obj.any_value_); }
+
+        Object& operator=(const Object& obj)
+        {
+            if (this != &obj) { any_value_ = obj.any_value_; }
+            return *this;
+        }
+
+        Object& operator=(Object&& obj) noexcept
+        {
+            if (this != &obj) { any_value_ = std::move(obj.any_value_); }
+            return *this;
+        }
+
+        // 内定类型的解释
+        int32_t as_int() { return std::any_cast<int32_t>(any_value_); }
+        uint32_t as_uint() { return std::any_cast<uint32_t>(any_value_); }
+        double as_double() { return std::any_cast<double>(any_value_); }
+        nullptr_t as_null() { return std::any_cast<nullptr_t>(any_value_); }
+        List& as_List() {return std::any_cast<List&>(any_value_);}
+        Dict& as_Dict() {return std::any_cast<Dict&>(any_value_);}
+        Str& as_Str() {return std::any_cast<Str&>(any_value_);}
+
+        // 用于用户自定类型的解释
+        template<typename _Ty>
+        _Ty& as() { return std::any_cast<_Ty&>(any_value_); }
+    };
+
+    // 自定义Str类型，对应std::string
+    class Str
+    {
+    private:
+        std::string value_;
+    public:
+        Str() = default;
+        Str(const std::string& value): value_(value) {}
+        Str(const char* value): value_(value) {}
+        Str(char* value): value_(value) {}
+        Str(double value): value_(std::to_string(value)) {}     // 只保留6位小数
+        Str(int64_t value): value_(std::to_string(value)) {}
+        Str(uint64_t value): value_(std::to_string(value)) {}
+        Str(int32_t value): value_(std::to_string(value)) {}
+        Str(uint32_t value): value_(std::to_string(value)) {}
+
+
+        std::string str() const { return value_; }
+
+        void format(const char* fmt, ...)
+        {
+            va_list args;
+            va_start(args, fmt);
+            format_internal(fmt, args);
+            va_end(args);
+        }
+
+        Str substr(size_t start, size_t len)
+        {
+            return Str(value_.substr(start, len));
+        }
+
+        void append(const char* s) { value_.append(s); }
+
+        size_t rfind(const char chr, size_t offset = 0) { return value_.rfind(chr, offset); }
+        size_t find(const char chr, size_t offset = 0) { return value_.find(chr, offset); }
+
+        const size_t size() const { return value_.size(); }
+        
+        // 重载比较运算符，用于map键
+        const bool operator<(const Str& other) const { return value_ < other.value_; }
+        const bool operator==(const Str& other) const { return value_ == other.value_; }
+
+        void operator+=(const char chr) { value_ += chr; }
+        void operator+=(const char* str) { value_ += str; }
+        void operator+=(const Str& str) { value_ += str.value_; }
+
+        const char operator[](size_t id) const { return value_[id]; }
+        char& operator[](size_t id) 
+        {
+            if (id > value_.size()) throw exceptions::Str("Out of range.");
+            return value_[id]; 
+        }
+        // 重载通过<<运算符追加
+        Str& operator<<(const char* s)
+        {
+            value_ += s; 
+            return *this;
+        }
+        Str& operator<<(int32_t v)
+        {
+            value_ += std::to_string(v);
+            return *this;
+        }
+        Str& operator<<(long v)
+        {
+            value_ += std::to_string(v);
+            return *this;
+        }
+        Str& operator<<(uint32_t v)
+        {
+            value_ += std::to_string(v); 
+            return *this;
+        }
+        Str& operator<<(int64_t v)
+        {
+            value_ += std::to_string(v); 
+            return *this;
+        }
+        Str& operator<<(uint64_t v)
+        {
+            value_ += std::to_string(v);
+            return *this;
+        }
+        Str& operator<<(double v)
+        {
+            value_ += std::to_string(v); 
+            return *this;
+        }
+        Str& operator+(const Str& s)
+        {
+            value_ += s.value_;
+            return *this;
+        }
+        // 重载流输出
+        friend std::ostream& operator<<(std::ostream& os, const Str& s) { return os << s.value_; }
+        // 重载流输入
+        friend std::istream& operator>>(std::istream& is, Str& s) 
+        {
+            size_t size = 0;
+            char ch = 0;
+            s.value_.resize(256);
+            while (is.get(ch) && !std::isspace(ch))
+            {
+                if (size + 1 >= s.value_.capacity())
+                {
+                    s.value_.resize(s.value_.capacity() * 2);
+                }
+                s.value_[size++] = ch;
+            }
+        }
+
+    protected:
+        void format_internal(const char* fmt, va_list args)
+        {
+            // 先获取所需长度
+            va_list args_copy;
+            va_copy(args_copy, args);
+            int length = vsnprintf(nullptr, 0, fmt, args_copy);
+            va_end(args_copy);
+
+            auto buf_size = length + 1;
+            
+            value_.resize(buf_size);
+            // 进行格式化
+            vsnprintf(value_.data(), buf_size, fmt, args);
+        }
+    };
+    
+    // 自定义List类型，std::vector的加强版，支持存储混合类型元素
+    class List
+    {
+    private:
+        std::vector<std::any> value_;
+    public:
+        template<typename... Args>
+        List(const std::any& param, Args&&... args): value_{ param, std::forward<Args>(args)... } {}
+
+        List() = default;
+        List(const List& other): value_(other.value_) {}
+        List(List&& other) noexcept : value_(std::move(other.value_)) {}
+
+        // 添加元素
+        void append(const std::any& element) { value_.push_back(element); }
+
+        // 获取大小
+        size_t size() const { return value_.size(); }
+
+        // 获取指定元素的下标
+        size_t index(const std::any& v)
+        {
+            for (size_t i = 0; i < value_.size(); i++)
+            {
+                if (util::any_equal(value_[i], v)) return i;
+            }
+
+            return -1;
+        }
+
+        // 访问元素并修改
+        std::any& operator[](size_t index) { return value_.at(index); }
+
+        // 只访问元素
+        const std::any& operator[](size_t index) const 
+        {
+            if (index >= value_.size()) throw exceptions::List("List object: Out of range.");
+
+            return value_[index];
+        }
+
+        // 重载比较函数
+        const bool operator==(const List& other) const
+        {
+            // 数量不同必然不相等
+            if (value_.size() != other.size()) return false;
+
+            for (size_t i = 0; i < value_.size(); i++)
+            {
+                if (!util::any_equal(value_[i], other.value_[i])) return false;
+            }
+
+            return true;
+        }
+
+        // 重载拷贝赋值
+        List& operator=(const List& list)
+        {
+            if (this != &list)
+            {
+                value_.clear();
+                for (const auto& v : list.value_) value_.push_back(v);
+            }
+            return *this;
+        }
+
+        // 重载移动赋值拷贝
+        List& operator=(List&& list) noexcept
+        {
+            if(this != &list) value_ = std::move(list.value_);
+        }
+
+        friend std::ostream& operator<<(std::ostream& os, List& list)
+        {
+            os << dumps(list);
+            return os;
+        }
+
+        friend std::istream& operator>>(std::istream& is, List& list)
+        {
+            std::string json;
+            is >> json;
+            list = std::any_cast<List>(cjson::loads(json));
+            return is;
+        }
+
+        // 删除元素
+        template<typename _Ty>
+        void erase(_Ty&& v) { value_.erase(std::forward<_Ty>(v)); /* 通过完美转发，原封不动地将删除元素的工作转发到对应的原生接口上。 */ }
+
+        // 迭代器支持
+        auto begin() { return value_.begin(); }
+        auto end() { return value_.end(); }
+        auto begin() const { return value_.begin(); }
+        auto end() const { return value_.end(); }
+    };
+
+    // std::map的加强版，支持存储混合类型元素
+    class Dict
+    {
+    private:
+        std::map<Str, std::any> value_;
+
+    public:
+        Dict() = default;
+        Dict(const Dict& object) { value_ = object.value_; }
+        Dict(Dict&& object) noexcept { value_ = std::move(object.value_); }
+        
+        /*template<typename _Ty,typename... Args>
+        Dict(_Ty& param, Args&&... args) {(value_[std::forward<>]) }*/
+
+
+        // 添加元素
+        template<typename T>
+        void insert(T&& key, const std::any& value) { value_[std::forward<T>(key)] = value; }
+
+        // 判断指定元素是否存在
+        bool contain(const Str& key) { return value_.find(key) != value_.end(); }
+        
+        // 获取元素个数
+        size_t size() const { return value_.size(); }
+
+        // 访问并修改元素
+        std::any& operator[](const Str& key) { return value_[key]; }
+        
+        // 只访问元素
+        const std::any& operator[](const Str& key) const
+        {
+           const auto& fd = value_.find(key);
+           if (fd == value_.end()) throw exceptions::Dict("Dict object: Key not found.");
+           return fd->second;
+        }
+
+        // 重载比较函数
+        const bool operator==(const Dict& other) const
+        {
+            // 数量不同必然不相等
+            if (value_.size() != other.value_.size()) return false;
+
+            for (const auto& [k, v] : value_)
+            {
+                const auto fd = other.value_.find(k);
+                if (fd == other.value_.end()) return false;
+                if (!util::any_equal(v, fd->second)) return false;
+            }
+
+            return true;
+        }
+
+        Dict& operator=(const Dict& object)
+        {
+            if (this != &object)
+            {
+                value_ = object.value_;
+            }
+
+            return *this;
+        }
+
+        Dict& operator=(Dict&& object) noexcept
+        {
+            if (this != &object)
+            {
+                value_ = std::move(object.value_);
+            }
+
+            return *this;
+        }
+
+        friend std::ostream& operator<<(std::ostream& os, Dict& dict)
+        {
+            os << dumps(dict);
+            return os;
+        }
+
+        friend std::istream& operator>>(std::istream& is, Dict& dict)
+        {
+            std::string json;
+            is >> json;
+            dict = std::any_cast<Dict>(cjson::loads(json));
+            return is;
+        }
+
+        // 删除元素
+        template<typename _Ty>
+        void erase(_Ty&& v) { value_.erase(std::forward<_Ty>(v)); }
+        
+        auto find(const Str& key) { return value_.find(key); }
+        // 迭代器支持
+        auto begin() { return value_.begin(); }
+        auto end() { return value_.end(); }
+        auto begin() const { return value_.begin(); }
+        auto end() const { return value_.end(); }
+    };
+
+    namespace util
+    {
+        // 辅助函数：转移字符串中的特殊字符
+        std::string escape_string(const std::string& s)
+        {
+            std::ostringstream oss;
+            for (char c : s) {
+                switch (c) {
+                case '"': oss << "\\\""; break;
+                case '\\': oss << "\\\\"; break;
+                case '\b': oss << "\\b"; break;
+                case '\f': oss << "\\f"; break;
+                case '\n': oss << "\\n"; break;
+                case '\r': oss << "\\r"; break;
+                case '\t': oss << "\\t"; break;
+                default:
+                    if (c < 0x20 || (c >= 0x7F && c <= 0xFF))
+                        oss << "\\u" << std::hex << std::setw(4) << std::setfill('0') << static_cast<int>(static_cast<unsigned char>(c));
+                    else
+                        oss << c;
+                }
+            }
+            return oss.str();
+        }
+
+        // 比较两个std::any对象是否相等
+        bool any_equal(const std::any& one, const std::any& two)
+        {
+            // 类型不同不能比较
+            if (one.type() != two.type()) return false;
+
+            // 一个有值一个没值必然不相等
+            bool equal = one.has_value() && two.has_value();
+            if (!equal) return equal;
+
+            try
+            {
+                if (one.type() == typeid(nullptr)) return std::any_cast<nullptr_t>(one) == std::any_cast<nullptr_t>(two);
+                else if (one.type() == typeid(bool)) return std::any_cast<bool>(one) == std::any_cast<bool>(two);
+                else if (one.type() == typeid(double)) return std::any_cast<double>(one) == std::any_cast<double>(two);
+                else if (one.type() == typeid(int64_t)) return std::any_cast<int64_t>(one) == std::any_cast<int64_t>(two);
+                else if (one.type() == typeid(uint64_t)) return std::any_cast<uint64_t>(one) == std::any_cast<uint64_t>(two);
+                else if (one.type() == typeid(uint8_t)) return std::any_cast<uint8_t>(one) == std::any_cast<uint8_t>(two);
+                else if (one.type() == typeid(int8_t)) return std::any_cast<int8_t>(one) == std::any_cast<int8_t>(two);
+                else if (one.type() == typeid(char)) return std::any_cast<char>(one) == std::any_cast<char>(two);
+                else if (one.type() == typeid(Str)) return std::any_cast<Str>(one) == std::any_cast<Str>(two);
+                else if (one.type() == typeid(List)) return std::any_cast<List>(one) == std::any_cast<List>(two);
+                else if (one.type() == typeid(Dict)) return std::any_cast<Dict>(one) == std::any_cast<Dict>(two);
+            }
+            catch (const std::bad_any_cast& e)
+            {
+                return false;
+            }
+
+            return false;
+        }
+
+    };
+    
+    namespace core
+    {
+        // 序列化任意类型为json字符串
+        std::string dump_value(const std::any& object, int indent /*= 0*/, int current_indent /*= 0*/, bool first /*= true*/)
+        {
+            std::ostringstream oss;
+
+            if (object.type() == typeid(nullptr))
+            {
+                oss << "null";
+            }
+            else if (object.type() == typeid(bool))
+            {
+                oss << std::any_cast<bool>(object) ? "true" : "false";
+            }
+            else if (object.type() == typeid(char))
+            {
+                oss << static_cast<int>(std::any_cast<char>(object));
+            }
+            else if (object.type() == typeid(int8_t))
+            {
+                oss << std::any_cast<int8_t>(object);
+            }
+            else if (object.type() == typeid(int16_t))
+            {
+                oss << std::any_cast<int16_t>(object);
+            }
+            else if (object.type() == typeid(int32_t))
+            {
+                oss << std::any_cast<int32_t>(object);
+            }
+            else if (object.type() == typeid(int64_t))
+            {
+                oss << std::any_cast<int64_t>(object);
+            }
+            else if (object.type() == typeid(uint8_t))
+            {
+                oss << std::any_cast<uint8_t>(object);
+            }
+            else if (object.type() == typeid(uint16_t))
+            {
+                oss << std::any_cast<uint16_t>(object);
+            }
+            else if (object.type() == typeid(uint32_t))
+            {
+                oss << std::any_cast<uint32_t>(object);
+            }
+            else if (object.type() == typeid(uint64_t))
+            {
+                oss << std::any_cast<uint64_t>(object);
+            }
+            else if (object.type() == typeid(double))
+            {
+                oss << std::to_string(std::any_cast<double>(object));
+            }
+            else if (object.type() == typeid(const char*))
+            {
+                oss << '"' << util::escape_string(std::any_cast<const char*>(object)) << '"';
+            }
+            else if (object.type() == typeid(char*))
+            {
+                oss << '"' << util::escape_string(std::any_cast<char*>(object)) << '"';
+            }
+            else if (object.type() == typeid(Str))
+            {
+                oss << '"' << util::escape_string(std::any_cast<Str>(object).str()) << '"';
+            }
+            else if (object.type() == typeid(List))
+            {
+                oss << '[';
+                if (indent) oss << '\n';
+
+                const auto& arr = std::any_cast<List>(object);
+                for (size_t i = 0; i < arr.size(); i++)
+                {
+                    oss << std::string(indent + current_indent, ' ');
+                    oss << dump_value(arr[i], indent, current_indent, false);
+                    if (i >= arr.size() - 1)
+                    {
+                        if (indent) oss << '\n';
+                        if (!first) oss << std::string(indent + current_indent, ' ');
+                        oss << ']';
+                    }
+                    else
+                    {
+                        oss << ',';
+                        if (indent) oss << '\n';
+                    }
+                }
+                
+            }
+            else if (object.type() == typeid(Dict))
+            {
+                oss << '{';
+                
+                if (indent) oss << '\n';
+
+                const auto& m = std::any_cast<Dict>(object);
+                size_t n = 0;
+                for (const auto& [k, v] : m)
+                {
+                    oss << std::string(indent + current_indent, ' ');
+                    oss << dump_value(k) << (indent ? ": " : ":");
+                    oss << dump_value(v, indent, current_indent + indent, false);
+
+                    if (++n >= m.size())
+                    {
+                        if (indent) oss << '\n';
+                        if (!first) oss << std::string(indent + current_indent, ' ');
+                        oss << '}';
+                    }
+                    else
+                    {
+                        oss << ',';
+                        if (indent) oss << '\n';
+                    }
+                }
+            }
+
+            return oss.str();
+        }
+
+    };
+
+    std::string dumps(const std::any& object, int indent /*= 0*/)
+    {
+        return core::dump_value(object, indent);
+    }
+
+    std::any loads(const std::string& json)
+    {
+        class JsonParser
+        {
+        private:
+            std::string json_;
+            size_t pos_ = 0;
+        public:
+            JsonParser(const std::string& json): json_(json) 
+            {
+                // 预处理json字符串，删除特殊字符
+                const std::string junk = "\t\n\r ";
+                // 将json_中出现在junk中的字符全部移动到json_的后面，并返回这末尾部分的开始位置
+                auto drops = std::remove_if(
+                    json_.begin()
+                    , json_.end()
+                    , [&junk](char c)
+                    {
+                        return junk.find(c) != std::string::npos;
+                    });
+                // 删除从指定位置到字符串末尾的所有字符
+                json_.erase(drops, json_.end());
+            }
+
+            std::any parse_json()
+            {
+                if (pos_ >= json_.size()) throw exceptions::CommonException("JsonParser(): Invalid json.");
+
+                switch (json_[pos_])
+                {
+                case 'n': return parse_literal("null", nullptr);
+                case 't': return parse_literal("true", true);
+                case 'f': return parse_literal("false", false);
+                case '{': return parse_dict();
+                case '[': return parse_list();
+                case '"': return parse_str();
+                case '-':
+                case '0':
+                case '1':
+                case '2':
+                case '3':
+                case '4':
+                case '5':
+                case '6':
+                case '7':
+                case '8':
+                case '9':
+                    return parse_number();
+                default:
+                    auto msg = Str();
+                    msg << "Unexpected character '" << json_[pos_] << "' at position " << pos_;
+                    throw exceptions::CommonException(msg.str());
+                }
+            }
+
+        protected:
+            void next(const size_t offset = 1)
+            {
+                if (pos_ + offset > json_.size()) throw exceptions::CommonException("JsonParser(): Out of range.");
+                pos_ += offset;
+            }
+
+            Str parse_str()
+            {
+                expect('"');
+                // 跳过当前字符串标识符
+                next();
+                Str tmp;
+                while (json_[pos_] != '"')
+                {
+                    // 解析转义字符
+                    if (json_[pos_] == '\\')
+                    {
+                        next();
+                        switch (json_[pos_])
+                        {
+                        case '\\': tmp += '\\'; break;
+                        case 't': tmp += '\t'; break;
+                        case 'r': tmp += '\r'; break;
+                        case 'b': tmp += '\b'; break;
+                        case 'f': tmp += '\f'; break;
+                        case '"': tmp += '"'; break;
+                        case 'n': tmp += '\n'; break;
+                        case 'u': 
+                        {
+                            next();
+                            // 取4个字符作为int类型，直接赋值给Str
+                            auto s = json_.substr(pos_, 4);
+                            auto c = std::stoi(s.c_str(),nullptr,16);
+                            tmp += c;
+                            next(3);
+                        }break;
+                        default:
+                            throw exceptions::CommonException("Invalid json.");
+                        }
+                        next();
+                        continue;
+                    }
+
+                    tmp += json_[pos_];
+                    next();
+                }
+                return tmp;
+            }
+
+            Dict parse_dict()
+            {
+                expect('{');
+                next();
+                Dict result;
+
+                while (json_[pos_] != '}')
+                {
+                    if (json_[pos_] == ',') next();
+                    auto key = parse_str();
+                    next();
+                    expect(':');
+                    next();
+                    auto val = parse_json();
+                    if (json_[pos_] == '}') break;
+                    next();
+                    result.insert(key, val);
+                }
+
+                return result;
+            }
+
+            List parse_list()
+            {
+                expect('[');
+                // Skip current character
+                next();
+
+                List result;
+                while (json_[pos_] != ']')
+                {
+                    if (json_[pos_] == ',') next();
+                    result.append(parse_json());
+                    if (json_[pos_] == ']') break;
+                    next();
+                }
+
+                return result;
+            }
+
+            std::any parse_number()
+            {
+                // 临时存储数字部分的字符串
+                std::string tmp;
+                bool is_sign = false;
+                bool is_double = false;
+                // 字符串开头如果是'-'，则表示一个有符号数
+                if (json_[pos_] == '-')
+                {
+                    is_sign = true;
+                    next();
+                }
+                // 如果字符串中存在'.'，则表示这是一个double类型的数据，按照double类型反序列化
+                while (std::isdigit  (json_[pos_]) || json_[pos_] == '.')
+                {
+                    if (json_[pos_] == '.') is_double = true;
+                    tmp += json_[pos_];
+                    next();
+                }
+
+                if (is_double) return is_sign ? -std::stod(tmp) : std::stod(tmp);
+                if (is_sign) return -std::stoll(tmp);
+                return std::stoull(tmp);
+            }
+
+            std::any parse_literal(const std::string& literal, const std::any& value)
+            {
+                for (const auto& c : literal)
+                {
+                    expect(c);
+                    next();
+                }
+
+                return value;
+            }
+
+            void expect(char chr)
+            {
+                Str msg;
+                msg << "Expect '" << chr << "', but '" << json_[pos_] << "' at pos:" << pos_;
+                if (json_[pos_] != chr) throw exceptions::CommonException(msg.str());
+            }
+        };
+
+        auto parser = JsonParser(json);
+        return parser.parse_json();
+    }
+};
