@@ -7,11 +7,50 @@
 #include <iomanip>
 #include <variant>
 #include <any>
-#include <stack>
 #include <cstdarg>
+#include <functional>
 
 namespace cjson
 {
+    class Str;
+    class List;
+    class Dict;
+    class JValue;
+    class Object;
+
+    using JInterpreter = std::function <JValue(const std::string& json, size_t current_pos, size_t& end_pos)>;
+    
+    using ObjDumper = std::function<std::string(const std::any& obj, int indent, int current_indent, bool first)>;
+    // 用户通过调用该方法注册自己的json解释器和对象序列化json方法
+    template<typename _Ty>
+    void register_json_interpreter(ObjDumper dumper, JInterpreter interpreter);
+
+    namespace core
+    {
+        struct JsonMagician
+        {
+            ObjDumper dumper;
+            JInterpreter interpreter;
+        };
+      
+        // 存储用户自定义json解释器
+        std::unordered_map<std::string, JsonMagician> json_magicians;
+        // 序列化任意类型为json字符串
+        std::string dump_value(const std::any& object, int indent = 0, int current_indent = 0, bool first = true);
+    };
+
+    /**
+    * @brief 反序列化json为对象
+    * @param[in] 
+    *   json：json字符串\n\r
+    *   end_pos: 可空，保存解析完毕json的位置
+    * @return 
+    *   JValue对象，可通过该对象的类型解释方法还原对应类型的对象
+    * @note 
+    *   该方法解析失败时会抛出CommonException类型的异常
+    */
+    JValue loads(const std::string& json, size_t* end_pos = nullptr);
+
     namespace exceptions
     {
         class CommonException : public std::runtime_error
@@ -53,52 +92,67 @@ namespace cjson
 
             }
         };
-
-        
     };
-
-    namespace core
-    {
-        // 序列化任意类型为json字符串
-        std::string dump_value(const std::any& object, int indent = 0, int current_indent = 0, bool first = true);
-    };
-
-    class Str;
-    class List;
-    class Dict;
-    class Object;
 
     // 序列化为json字符串
-    std::string dumps(const std::any& object, int indent = 0);
-
-    // 反序列化为任意对象
-    std::any loads(const std::string& json);
+    std::string dumps(const std::any& object, int indent = 0)
+    {
+        return core::dump_value(object, indent);
+    }
 
     namespace util
     {
-        // 辅助函数：转移字符串中的特殊字符
+        // 转义字符串中的特殊字符
         std::string escape_string(const std::string& s);
 
         // 比较两个std::any对象是否相等
         bool any_equal(const std::any& one, const std::any& two);
     };
 
+    template<typename _Ty>
+    void register_json_interpreter(ObjDumper dumper, JInterpreter interpreter) { core::json_magicians.insert({ typeid(_Ty).raw_name(), {dumper,interpreter} }); }
+
     class Object
     {
-    private:
-        std::any any_value_;
     public:
         Object() = default;
-        Object(const Object& obj) { any_value_ = obj.any_value_; }
-        Object(Object&& obj) noexcept { any_value_ = std::move(obj.any_value_); }
+        virtual std::string dump(int indent /*= 0*/, int current_indent /*= 0*/, bool first /*= true*/) = 0;
+    };
 
-        Object& operator=(const Object& obj)
+    // json元素封装：任意类型，并提供对应的类型转换接口
+    class JValue
+    {
+    public:
+        std::any any_value_;
+    public:
+        JValue() = default;
+        JValue(const JValue& obj) { any_value_ = obj.any_value_; }
+        JValue(JValue&& obj) noexcept { any_value_ = std::move(obj.any_value_); }
+
+        JValue(const int32_t value): any_value_(value) {}
+        JValue(const uint32_t value): any_value_(value) {}
+        JValue(const int64_t value): any_value_(value) {}
+        JValue(const uint64_t value): any_value_(value) {}
+        JValue(const double value): any_value_(value) {}
+        JValue(const char* value): any_value_(value) {}
+        JValue(const bool value): any_value_(value) {}
+        JValue(const nullptr_t value): any_value_(value) {}
+        JValue(const std::any& value): any_value_(value) {}
+    
+
+        JValue& operator=(const JValue& obj)
         {
             if (this != &obj) { any_value_ = obj.any_value_; }
             return *this;
         }
 
-        Object& operator=(Object&& obj) noexcept
+        JValue& operator=(const std::any& value)
+        {
+            any_value_ = value;
+            return *this;
+        }
+
+        JValue& operator=(JValue&& obj) noexcept
         {
             if (this != &obj) { any_value_ = std::move(obj.any_value_); }
             return *this;
@@ -109,14 +163,15 @@ namespace cjson
         uint32_t as_uint() { return std::any_cast<uint32_t>(any_value_); }
         double as_double() { return std::any_cast<double>(any_value_); }
         nullptr_t as_null() { return std::any_cast<nullptr_t>(any_value_); }
-        List& as_List() {return std::any_cast<List&>(any_value_);}
-        Dict& as_Dict() {return std::any_cast<Dict&>(any_value_);}
-        Str& as_Str() {return std::any_cast<Str&>(any_value_);}
+        List& as_list() {return std::any_cast<List&>(any_value_);}
+        Dict& as_dict() {return std::any_cast<Dict&>(any_value_);}
+        Str& as_str() {return std::any_cast<Str&>(any_value_);}
 
         // 用于用户自定类型的解释
         template<typename _Ty>
-        _Ty& as() { return std::any_cast<_Ty&>(any_value_); }
+        _Ty& as_other() { return std::any_cast<_Ty&>(any_value_); }
     };
+
 
     // 自定义Str类型，对应std::string
     class Str
@@ -251,17 +306,22 @@ namespace cjson
     class List
     {
     private:
-        std::vector<std::any> value_;
+        std::vector<JValue> value_;
     public:
         template<typename... Args>
-        List(const std::any& param, Args&&... args): value_{ param, std::forward<Args>(args)... } {}
+        List(const JValue& param, Args&&... args)
+        {
+            value_.emplace_back(param);
+            (value_.emplace_back(std::forward<Args>(args)), ...);
+        }
 
         List() = default;
         List(const List& other): value_(other.value_) {}
         List(List&& other) noexcept : value_(std::move(other.value_)) {}
 
         // 添加元素
-        void append(const std::any& element) { value_.push_back(element); }
+        template<typename _Ty>
+        void append(const _Ty& element) { value_.push_back(JValue(element)); }
 
         // 获取大小
         size_t size() const { return value_.size(); }
@@ -278,10 +338,10 @@ namespace cjson
         }
 
         // 访问元素并修改
-        std::any& operator[](size_t index) { return value_.at(index); }
+        JValue& operator[](size_t index) { return value_.at(index); }
 
         // 只访问元素
-        const std::any& operator[](size_t index) const 
+        const JValue& operator[](size_t index) const
         {
             if (index >= value_.size()) throw exceptions::List("List object: Out of range.");
 
@@ -319,7 +379,7 @@ namespace cjson
             if(this != &list) value_ = std::move(list.value_);
         }
 
-        friend std::ostream& operator<<(std::ostream& os, List& list)
+        friend std::ostream& operator<<(std::ostream& os, const List& list)
         {
             os << dumps(list);
             return os;
@@ -329,7 +389,7 @@ namespace cjson
         {
             std::string json;
             is >> json;
-            list = std::any_cast<List>(cjson::loads(json));
+            list = cjson::loads(json).as_list();
             return is;
         }
 
@@ -342,22 +402,19 @@ namespace cjson
         auto end() { return value_.end(); }
         auto begin() const { return value_.begin(); }
         auto end() const { return value_.end(); }
+
     };
 
     // std::map的加强版，支持存储混合类型元素
     class Dict
     {
     private:
-        std::map<Str, std::any> value_;
+        std::map<Str, JValue> value_;
 
     public:
         Dict() = default;
         Dict(const Dict& object) { value_ = object.value_; }
         Dict(Dict&& object) noexcept { value_ = std::move(object.value_); }
-        
-        /*template<typename _Ty,typename... Args>
-        Dict(_Ty& param, Args&&... args) {(value_[std::forward<>]) }*/
-
 
         // 添加元素
         template<typename T>
@@ -370,10 +427,10 @@ namespace cjson
         size_t size() const { return value_.size(); }
 
         // 访问并修改元素
-        std::any& operator[](const Str& key) { return value_[key]; }
+        JValue& operator[](const Str& key) { return value_[key]; }
         
         // 只访问元素
-        const std::any& operator[](const Str& key) const
+        const JValue& operator[](const Str& key) const
         {
            const auto& fd = value_.find(key);
            if (fd == value_.end()) throw exceptions::Dict("Dict object: Key not found.");
@@ -416,7 +473,7 @@ namespace cjson
             return *this;
         }
 
-        friend std::ostream& operator<<(std::ostream& os, Dict& dict)
+        friend std::ostream& operator<<(std::ostream& os, const Dict& dict)
         {
             os << dumps(dict);
             return os;
@@ -426,7 +483,7 @@ namespace cjson
         {
             std::string json;
             is >> json;
-            dict = std::any_cast<Dict>(cjson::loads(json));
+            dict = cjson::loads(json).as_dict();
             return is;
         }
 
@@ -514,7 +571,7 @@ namespace cjson
             }
             else if (object.type() == typeid(bool))
             {
-                oss << std::any_cast<bool>(object) ? "true" : "false";
+                oss << (std::any_cast<bool>(object) ? "true" : "false");
             }
             else if (object.type() == typeid(char))
             {
@@ -566,77 +623,101 @@ namespace cjson
             }
             else if (object.type() == typeid(Str))
             {
-                oss << '"' << util::escape_string(std::any_cast<Str>(object).str()) << '"';
+                auto str = std::any_cast<Str>(object);
+                oss << '"' << util::escape_string(str.str()) << '"';
             }
             else if (object.type() == typeid(List))
             {
+                auto list = std::any_cast<List>(object);
                 oss << '[';
-                if (indent) oss << '\n';
 
-                const auto& arr = std::any_cast<List>(object);
-                for (size_t i = 0; i < arr.size(); i++)
+                if (list.size() == 0)
                 {
-                    oss << std::string(indent + current_indent, ' ');
-                    oss << dump_value(arr[i], indent, current_indent, false);
-                    if (i >= arr.size() - 1)
+                    oss << ']';
+                }
+                else
+                {
+                    if (indent) oss << '\n';
+
+                    for (size_t i = 0; i < list.size(); i++)
                     {
-                        if (indent) oss << '\n';
-                        if (!first) oss << std::string(indent + current_indent, ' ');
-                        oss << ']';
-                    }
-                    else
-                    {
-                        oss << ',';
-                        if (indent) oss << '\n';
+                        if (indent) oss << std::string(indent + current_indent, ' ');
+                        oss << core::dump_value(list[i].any_value_, indent, indent + current_indent, false);
+                        if (i >= list.size() - 1)
+                        {
+                            if (indent) oss << '\n';
+                            if (!first && indent) oss << std::string(current_indent, ' ');
+                            oss << ']';
+                        }
+                        else
+                        {
+                            oss << ',';
+                            if (indent) oss << '\n';
+                        }
                     }
                 }
-                
             }
             else if (object.type() == typeid(Dict))
             {
+                auto dict = std::any_cast<Dict>(object);
                 oss << '{';
-                
-                if (indent) oss << '\n';
 
-                const auto& m = std::any_cast<Dict>(object);
-                size_t n = 0;
-                for (const auto& [k, v] : m)
+                if (dict.size() == 0)
                 {
-                    oss << std::string(indent + current_indent, ' ');
-                    oss << dump_value(k) << (indent ? ": " : ":");
-                    oss << dump_value(v, indent, current_indent + indent, false);
+                    oss << '}';
+                }
+                else
+                {
+                    if (indent) oss << '\n';
 
-                    if (++n >= m.size())
+                    size_t n = 0;
+                    for (const auto& [k, v] : dict)
                     {
-                        if (indent) oss << '\n';
-                        if (!first) oss << std::string(indent + current_indent, ' ');
-                        oss << '}';
-                    }
-                    else
-                    {
-                        oss << ',';
-                        if (indent) oss << '\n';
+                        if (indent) oss << std::string(indent + current_indent, ' ');
+                        oss << core::dump_value(k) << (indent ? ": " : ":");
+                        oss << core::dump_value(v.any_value_, indent, current_indent + indent, false);
+
+                        if (++n >= dict.size())
+                        {
+                            if (indent) oss << '\n';
+                            if (!first && indent) oss << std::string(current_indent, ' ');
+                            oss << '}';
+                        }
+                        else
+                        {
+                            oss << ',';
+                            if (indent) oss << '\n';
+                        }
                     }
                 }
+            }
+            else if (object.type() == typeid(JValue))
+            {
+                oss << dump_value(std::any_cast<JValue>(object).any_value_, indent, current_indent, first);
+            }
+            else
+            {
+                // 尝试调用用户指定的解析器
+                auto method = core::json_magicians.find(object.type().raw_name());
+                if(method == json_magicians.end())
+                    throw exceptions::CommonException("dumps(): The type is not supported.");
+            
+                oss << method->second.dumper(object, indent, current_indent, first);
             }
 
             return oss.str();
         }
-
     };
 
-    std::string dumps(const std::any& object, int indent /*= 0*/)
-    {
-        return core::dump_value(object, indent);
-    }
 
-    std::any loads(const std::string& json)
+    JValue loads(const std::string& json, size_t* end_pos /*= nullptr*/)
     {
         class JsonParser
         {
-        private:
+        public:
             std::string json_;
             size_t pos_ = 0;
+            
         public:
             JsonParser(const std::string& json): json_(json) 
             {
@@ -654,7 +735,7 @@ namespace cjson
                 json_.erase(drops, json_.end());
             }
 
-            std::any parse_json()
+            JValue parse_json()
             {
                 if (pos_ >= json_.size()) throw exceptions::CommonException("JsonParser(): Invalid json.");
 
@@ -663,9 +744,9 @@ namespace cjson
                 case 'n': return parse_literal("null", nullptr);
                 case 't': return parse_literal("true", true);
                 case 'f': return parse_literal("false", false);
-                case '{': return parse_dict();
-                case '[': return parse_list();
-                case '"': return parse_str();
+                case '{': return JValue(parse_dict());
+                case '[': return JValue(parse_list());
+                case '"': return JValue(parse_str());
                 case '-':
                 case '0':
                 case '1':
@@ -679,9 +760,33 @@ namespace cjson
                 case '9':
                     return parse_number();
                 default:
-                    auto msg = Str();
-                    msg << "Unexpected character '" << json_[pos_] << "' at position " << pos_;
-                    throw exceptions::CommonException(msg.str());
+                {
+                    JValue result = nullptr;
+                    size_t end_pos = 0;
+                    // 尝试调用用户自定义的解释器去解析 
+                    for (auto& [_, interpreter] : core::json_magicians)
+                    {
+                        try
+                        {
+                            result = interpreter.interpreter(json_, pos_, end_pos);
+                        }
+                        catch (const exceptions::CommonException& e)
+                        {
+                            end_pos = 0;
+                            result = nullptr;
+                        }
+                    }
+
+                    if (result.any_value_.type() == typeid(nullptr_t))
+                    {
+                        auto msg = Str();
+                        msg << "Unexpected character '" << json_[pos_] << "' at position " << pos_;
+                        throw exceptions::CommonException(msg.str());
+                    }
+
+                    pos_ = end_pos;
+                    return result;
+                }
                 }
             }
 
@@ -749,11 +854,11 @@ namespace cjson
                     expect(':');
                     next();
                     auto val = parse_json();
+                    result.insert(key, val);
                     if (json_[pos_] == '}') break;
                     next();
-                    result.insert(key, val);
                 }
-
+                next();
                 return result;
             }
 
@@ -771,7 +876,7 @@ namespace cjson
                     if (json_[pos_] == ']') break;
                     next();
                 }
-
+                next();
                 return result;
             }
 
@@ -820,6 +925,11 @@ namespace cjson
         };
 
         auto parser = JsonParser(json);
-        return parser.parse_json();
+
+        auto result = parser.parse_json();
+
+        if(end_pos) *end_pos = parser.pos_;
+
+        return result;
     }
 };
