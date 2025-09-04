@@ -58,7 +58,7 @@ std::string dump_custom(const std::any& object, int indent, int current_indent, 
     return oss.str();
 }
 
-cjson::JValue load_custom(const std::string& json, size_t current_pos, size_t& end_pos) 
+cjson::JValue load_custom(file_view::StreamView& json, size_t current_pos, size_t& end_pos) 
 {
     /*
      * <
@@ -74,10 +74,26 @@ cjson::JValue load_custom(const std::string& json, size_t current_pos, size_t& e
      **/
     Custom result;
 
-    if(json[current_pos] != '<') return nullptr;
+    auto skip = [&](size_t offset = 1)
+        {
+            while (json[current_pos] == '\t' || json[current_pos] == '\r' || json[current_pos] == '\n' || json[current_pos] == ' ')
+            {
+                if (current_pos + 1 > json.size()) throw std::runtime_error("JsonParser(): Out of range.");
+                current_pos++;
+            }
 
-    current_pos++;
-    if (current_pos >= json.size()) return nullptr;
+            if (current_pos + offset > json.size()) throw std::runtime_error("JsonParser(): Out of range.");
+            current_pos += offset;
+
+            if (current_pos < json.size())
+            {
+                while (json[current_pos] == '\t' || json[current_pos] == '\r' || json[current_pos] == '\n' || json[current_pos] == ' ')
+                {
+                    if (current_pos + 1 > json.size()) throw std::runtime_error("JsonParser(): Out of range.");
+                    current_pos++;
+                }
+            }
+        };
 
     auto parse_field_value = [&]()
         {
@@ -88,18 +104,24 @@ cjson::JValue load_custom(const std::string& json, size_t current_pos, size_t& e
                 if (current_pos >= json.size())
                     return std::string("");
             }
-            current_pos++;
+            skip();
             return temp;
         };
 
     auto expect_sequence = [&](const std::string& expect)
         {
             size_t i = 0;
-            while (json[current_pos] == expect[i]) current_pos++, i++;
-                if (current_pos >= json.size()) throw cjson::exceptions::CommonException("Custom::parser(): Invalid json.");
+            while (json[current_pos] == expect[i]) skip(), i++;
+            if (current_pos >= json.size()) throw std::runtime_error("Custom::parser(): Invalid json.");
             if (i < expect.size()) return false;
             return true;
         };
+
+    if(json[current_pos] != '<') return nullptr;
+
+    skip();
+    
+    if (current_pos >= json.size()) return nullptr;
 
     if (!expect_sequence("age:")) return nullptr;
     result.set_age(std::stoi(parse_field_value()));
@@ -242,6 +264,27 @@ void test_confusion()
     std::cout << cjson::dumps(obj.as_dict()) << std::endl;
 }
 
+void test_from_large_file()
+{
+    try
+    {
+        auto obj = cjson::loads(std::move(file_view::StreamView("test_data.json", true)));
+        std::cout << obj.as_dict()["data"].as_list()[13].as_dict() << std::endl;
+    }
+    catch (const file_view::StreamError& e)
+    {
+        std::cerr << e.what() << std::endl;
+    }
+    catch (const cjson::exceptions::CommonException& e)
+    {
+        std::cerr << e.what() << std::endl;
+    }
+    catch (const cjson::exceptions::JValue& e)
+    {
+        std::cerr << e.what() << std::endl;
+    }
+}
+
 int main()
 {
     cjson::register_json_interpreter<Custom>(dump_custom, load_custom);
@@ -262,5 +305,7 @@ int main()
     test_custom();
     std::cout << "Test confusion:\n";
     test_confusion();
+
+    //test_from_large_file();
     return 0;
 }
