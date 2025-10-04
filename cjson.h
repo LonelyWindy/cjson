@@ -1,4 +1,5 @@
 #pragma once
+
 #include <unordered_map>
 #include <string>
 #include <vector>
@@ -296,9 +297,9 @@ namespace cjson
         };
       
         // 存储用户自定义json解释器
-        std::unordered_map<std::string, JsonMagician> json_magicians;
+        static std::unordered_map<std::string, JsonMagician> json_magicians;
         // 序列化任意类型为json字符串
-        std::string dump_value(const std::any& object, int indent = 0, int current_indent = 0, bool first = true);
+        __inline std::string dump_value(const std::any& object, int indent = 0, int current_indent = 0, bool first = true);
     };
 
     /**
@@ -312,10 +313,10 @@ namespace cjson
     * @note 
     *   该方法解析失败时会抛出CommonException类型的异常
     */
-    JValue loads(file_view::StreamView&& json, size_t* end_pos = nullptr);
+    __inline JValue loads(file_view::StreamView&& json, size_t* end_pos = nullptr);
 
     // 序列化为json字符串
-    std::string dumps(const std::any& object, int indent = 0)
+    __inline std::string dumps(const std::any& object, int indent = 0)
     {
         return core::dump_value(object, indent);
     }
@@ -323,10 +324,10 @@ namespace cjson
     namespace util
     {
         // 转义字符串中的特殊字符
-        std::string escape_string(const std::string& s);
+        __inline std::string escape_string(const std::string& s);
 
         // 比较两个std::any对象是否相等
-        bool any_equal(const std::any& one, const std::any& two);
+        __inline bool any_equal(const std::any& one, const std::any& two);
     };
 
     template<typename _Ty>
@@ -670,7 +671,7 @@ namespace cjson
     namespace util
     {
         // 辅助函数：转移字符串中的特殊字符
-        std::string escape_string(const std::string& s)
+        __inline std::string escape_string(const std::string& s)
         {
             std::ostringstream oss;
             for (char c : s) {
@@ -693,7 +694,7 @@ namespace cjson
         }
 
         // 比较两个std::any对象是否相等
-        bool any_equal(const std::any& one, const std::any& two)
+        __inline bool any_equal(const std::any& one, const std::any& two)
         {
             // 类型不同不能比较
             if (one.type() != two.type()) return false;
@@ -729,7 +730,7 @@ namespace cjson
     namespace core
     {
         // 序列化任意类型为json字符串
-        std::string dump_value(const std::any& object, int indent /*= 0*/, int current_indent /*= 0*/, bool first /*= true*/)
+        __inline std::string dump_value(const std::any& object, int indent /*= 0*/, int current_indent /*= 0*/, bool first /*= true*/)
         {
             std::ostringstream oss;
 
@@ -879,7 +880,7 @@ namespace cjson
     };
 
     
-    cjson::JValue loads(file_view::StreamView&& json, size_t* end_pos /*= nullptr*/)
+    __inline cjson::JValue loads(file_view::StreamView&& json, size_t* end_pos /*= nullptr*/)
     {
         class JsonParser
         {
